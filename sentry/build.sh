@@ -126,6 +126,11 @@ fi
 
 # NVIDIA's own framing functions, cut out of the driver source and compiled unchanged.
 tag="${DRIVER_VERSION:-620.85.02}"
+if [ -n "${DRIVER_DIR:-}" ] && [ -r "$DRIVER_DIR/version.mk" ]; then
+    # A checkout names its own release. Without this its files would go into the default release's folder.
+    own="$(sed -n 's/^NVIDIA_VERSION *= *//p' "$DRIVER_DIR/version.mk" | head -1)"
+    tag="${own:-$tag}"
+fi
 driver="$build/driver-framing-$tag"
 if [ -n "${DRIVER_DIR:-}" ]; then
     python3 "$here/check_framing/extract_driver_framing.py" "$driver" --driver-dir "$DRIVER_DIR" || true

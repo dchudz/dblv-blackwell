@@ -40,7 +40,21 @@ typedef struct
     NvU32 payloadBufferSize;
 } Spdm;
 
-static Spdm driver_spdm = { NV_SPDM_SYSMEM_SURFACE_SIZE_DEFAULT };
+/*
+ * The size the driver gives that buffer on Hopper and Blackwell. From
+ * release 620 it is NV_SPDM_SYSMEM_SURFACE_SIZE_DEFAULT
+ * (spdmGetTransportSurfaceSize_GH100). Releases 580 and 595 have no such
+ * name: there the driver uses NV_SPDM_SYSMEM_SURFACE_SIZE_IN_BYTES, of the
+ * same value. In 620 that older name is the larger size for Rubin, so it
+ * can't stand in for the new one.
+ */
+#ifdef NV_SPDM_SYSMEM_SURFACE_SIZE_DEFAULT
+#define DRIVER_PAYLOAD_BUFFER_SIZE NV_SPDM_SYSMEM_SURFACE_SIZE_DEFAULT
+#else
+#define DRIVER_PAYLOAD_BUFFER_SIZE NV_SPDM_SYSMEM_SURFACE_SIZE_IN_BYTES
+#endif
+
+static Spdm driver_spdm = { DRIVER_PAYLOAD_BUFFER_SIZE };
 
 /*
  * The driver's functions find their SPDM object in libspdm's slot for

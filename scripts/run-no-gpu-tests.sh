@@ -25,6 +25,12 @@ for tag in 580.126.09 595.112.07 620.85.02; do
     DRIVER_VERSION="$tag" "$top/sentry/check_keys/run_check.sh"
 done
 
+step "1.2 for the two older driver releases: the Sentry's framing against NVIDIA's own functions"
+for tag in 580.126.09 595.112.07; do
+    DRIVER_VERSION="$tag" "$top/sentry/build.sh"
+    "$top/sentry/run_nv_tests.sh"
+done
+
 step "0.2 building the Sentry, libspdm and DMTF's emulator"
 "$top/sentry/build.sh"
 

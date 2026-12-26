@@ -29,6 +29,8 @@ How we rented the machines, on [Verda](https://verda.com) (formerly DataCrunch, 
 
 Choose the instance type, location, image, SSH key, and the default 50 GB disk; about 30 GB stays free after the build. The charge starts when the VM starts. The console shows its public address (for SSH) and its private address (for the rounds). Log in as root: `ssh -i ~/.ssh/dblv root@ADDRESS`.
 
+**Put every VM on a private network.** In the deploy form's Network step choose **Public + Private IP**, and the same subnet for all of them (with the API: `private_ip` and `public_ip` set to `auto`, and the `subnet`). The default, public only, gives a VM a virtio network card: it has no private address and no RDMA device, so `scripts/cpu-vms/setup-vm.sh` finds nothing and stages 2 and 4 can't run. On a private network the VM gets a ConnectX function, and inside it only the private address shows.
+
 ## Things that differ from other clouds
 
 - **A shut-down VM is still billed.** Only deleting it stops the charges.

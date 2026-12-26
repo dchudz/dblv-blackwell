@@ -104,6 +104,26 @@ wait "$host"
 [ "$sentry_code" -ne 0 ] && grep -q "answers that check: 0" "$work/sentry5.log" \
     && ok "no answer checks: a nonce in the clear is not one the GPU can open" || bad "the plain Sentry should have failed (exit $sentry_code)"
 
+echo "6. a READY, a nonce and an answer lost on the way"
+port=$((port + 1))
+front=$((port + 1000))
+"$work/sim_live" "$work/key" 8 --port "$port" > "$work/host6.log" 2>&1 &
+host=$!
+python3 "$sim/udp_drop.py" "$front" "$port" ready:3 nonce:5 answer:7 > "$work/drop6.log" 2>&1 &
+relay=$!
+sleep 0.5
+"$live" "$work/key" 8 --port "$front" --rounds 12 --gap-us 20 > "$work/sentry6.log" 2>&1
+wait "$host"
+host_code=$?
+wait "$relay"
+grep -q "rounds: 12 of 12, answers that check: 11" "$work/sentry6.log" \
+    && grep -q "the nonce sent again in 1 rounds, the answer never came in 1" "$work/sentry6.log" \
+    && ok "the Sentry finished all 12 rounds: one nonce sent again, one answer lost, the other 11 check" \
+    || bad "the Sentry's run with lost messages: $(grep -E '^rounds|^lost|no answer|never posted' "$work/sentry6.log" | tr '\n' ' ')"
+[ "$host_code" -eq 0 ] && grep -q "READY was said again 2 times" "$work/host6.log" \
+    && ok "the host ran every round, none flagged, and said READY again twice" \
+    || bad "the host's run with lost messages: $(grep '^sim_live:' "$work/host6.log" | tr '\n' ' ')"
+
 echo
 [ "$failures" -eq 0 ] && echo "all checks passed" || echo "$failures checks FAILED"
 exit $((failures != 0))

@@ -24,7 +24,7 @@ Each of these cost a restart, an hour, or an afternoon. They are listed roughly 
 - **Lock the GPU's clocks, with persistence mode on.** Without `nvidia-smi -pm 1`, on an ordinary VM, the lock was lost as soon as `nvidia-smi` exited, and the runs went at idle clocks. Check the clocks after a run, not only before.
 - **Lock the GPU's clocks.** About 11 seconds after it starts, the GPU drops to its idle clocks (180 MHz), and these small rounds never wake it: 7.0 µs a round instead of 2.6. The first rounds after a restart looked fast only because the clocks hadn't dropped yet.
 - **The driver's built-in tests change the key rotation.** With `nvidia-uvm`'s tests switched on, a channel's IVs rotate every 498 messages, which left the Sentry's table of sealed nonces behind. `load.sh --gate-test` restores the usual limit.
-- **Strict mode works, and it is unforgiving.** If a nonce never arrives, the round rings the doorbell on nothing the GPU can open, the channel stops (Xid 71), and the GPU needs a restart. Run anything risky (a new transport, a first try over a card) after the safe tests.
+- **Strict mode works, and it is unforgiving.** If a nonce never arrives, the round rings the doorbell on nothing the GPU can open, the channel stops (Xid 71), and the GPU needs a restart. Run anything risky (a new transport, a first try over a card) after the safe tests. Over UDP a lost packet used to do this too; the runner and the Sentry now send a lost ready or nonce again.
 - **Check the channel before sending anything.** The withheld channel was place 8 in the seed chain in every session we ran, but the probe is what proves it.
 
 ## The network

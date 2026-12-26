@@ -55,10 +55,8 @@ static bool send_message(live_link_t *link, const live_message_t *message)
  * allowed. Others (stale ones, or from elsewhere) are dropped.
  */
 static bool receive_message(live_link_t *link, uint32_t type, uint32_t seq, live_message_t *message, uint64_t *t_rx,
-                            uint64_t *port_rx)
+                            uint64_t *port_rx, uint64_t deadline)
 {
-    const uint64_t deadline = live_now_ns() + (uint64_t)link->timeout_ms * 1000000ull;
-
     for (;;) {
         struct sockaddr_storage from;
         socklen_t from_size = sizeof(from);
@@ -88,7 +86,7 @@ static bool receive_message(live_link_t *link, uint32_t type, uint32_t seq, live
 bool live_link_open(live_link_t *link, const char *address, uint16_t port, unsigned wait_seconds)
 {
     struct sockaddr_in where;
-    struct timeval tick = { 0, 100000 };    /* blocking receives wake every 0.1 s to check the time */
+    struct timeval tick = { 0, LIVE_RESEND_MS * 1000 };     /* blocking receives wake this often to check the time */
     const uint64_t deadline = live_now_ns() + (uint64_t)wait_seconds * 1000000000ull;
     live_message_t hello;
 
@@ -309,7 +307,7 @@ void *live_link_serve(void *argument)
 {
     live_link_t *link = argument;
     volatile UVM_TEST_DBLV_GATE_MAILBOX *box = link->box;
-    live_message_t message;
+    live_message_t message, ready;
     uint32_t k, port_ns = 0;
 
     if (link->cpu >= 0) {
@@ -354,11 +352,30 @@ void *live_link_serve(void *argument)
             goto out;
         }
 
-        /* The Sentry's nonce, into the mailbox: the nonce first, then the round number. */
-        if (!receive_message(link, LIVE_NONCE, k, &message, &t_rx, &port_rx)) {
-            if (!link->error[0])
-                snprintf(link->error, sizeof(link->error), "no nonce for round %u", k);
-            goto out;
+        /*
+         * The Sentry's nonce, into the mailbox: the nonce first, then the round
+         * number. UDP can lose the READY or the nonce, and a strict round that
+         * never gets its nonce ends the GPU's channel. So READY is said again
+         * until a nonce comes or the time is up. The Sentry answers a repeat
+         * with the same sealed nonce.
+         */
+        ready = message;
+        deadline = live_now_ns() + (uint64_t)link->timeout_ms * 1000000ull;
+        for (;;) {
+            const uint64_t again = live_now_ns() + LIVE_RESEND_MS * 1000000ull;
+
+            if (receive_message(link, LIVE_NONCE, k, &message, &t_rx, &port_rx, again < deadline ? again : deadline))
+                break;
+            if (link->error[0] || link->stop || live_now_ns() > deadline) {
+                if (!link->error[0])
+                    snprintf(link->error, sizeof(link->error), "no nonce for round %u", k);
+                goto out;
+            }
+            if (!send_message(link, &ready)) {
+                snprintf(link->error, sizeof(link->error), "cannot send READY %u again: %s", k, strerror(errno));
+                goto out;
+            }
+            link->resent++;
         }
         memcpy((void *)box->down.iv, message.iv, sizeof(message.iv));
         memcpy((void *)box->down.cipher, message.cipher, sizeof(message.cipher));

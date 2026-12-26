@@ -26,6 +26,17 @@
 #define LIVE_ANSWER         4
 #define LIVE_BYE            5
 
+/*
+ * UDP only. A READY or a nonce can be lost on the way, and a strict round
+ * that never gets its nonce ends the GPU's channel. So the runner says READY
+ * again every LIVE_RESEND_MS while no nonce comes, and the Sentry answers a
+ * repeated READY with the same sealed nonce. A repeat that reaches the
+ * Sentry within LIVE_RESEND_QUIET_MS of its last send was already on its
+ * way, and is left alone.
+ */
+#define LIVE_RESEND_MS          10
+#define LIVE_RESEND_QUIET_MS    2
+
 /* The host's stamps in an ANSWER: its raw monotonic clock, in nanoseconds. */
 #define LIVE_T_READY        0   /* the test queued round k and posted its IV */
 #define LIVE_T_RX           1   /* the runner received the nonce */

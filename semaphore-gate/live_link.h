@@ -32,6 +32,7 @@ typedef struct
     void *rdma2;                    /* pull mode: the Sentry's second connection, or NULL */
     const char *hw_stamps;          /* UDP: the interface whose card stamps packets in hardware, or NULL */
     uint32_t served;                /* rounds whose answer went back */
+    uint32_t resent;                /* UDP: READYs said again, for want of a nonce */
     char error[160];                /* why the thread stopped early, or empty */
 } live_link_t;
 

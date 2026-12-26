@@ -25,12 +25,6 @@ for tag in 580.126.09 595.112.07 620.85.02; do
     DRIVER_VERSION="$tag" "$top/sentry/check_keys/run_check.sh"
 done
 
-step "1.2 for the two older driver releases: the Sentry's framing against NVIDIA's own functions"
-for tag in 580.126.09 595.112.07; do
-    DRIVER_VERSION="$tag" "$top/sentry/build.sh"
-    "$top/sentry/run_nv_tests.sh"
-done
-
 step "0.2 building the Sentry, libspdm and DMTF's emulator"
 "$top/sentry/build.sh"
 
@@ -39,6 +33,13 @@ step "1.2 the Sentry against DMTF's emulator, NVIDIA's framing and the mock GPU"
 "$top/sentry/run_nv_tests.sh"
 "$top/sentry/run_profile_tests.sh"
 "$build/sentry/dblv_nonce" self-test
+
+step "1.2 again, with NVIDIA's framing functions of the two older driver releases"
+for tag in 580.126.09 595.112.07; do
+    DRIVER_DIR= DRIVER_VERSION="$tag" "$top/sentry/build.sh"     # fetched, whatever checkout the caller named
+    "$top/sentry/run_nv_tests.sh"
+done
+"$top/sentry/build.sh"      # back to the build of step 0.2, for the stages after this one
 
 step "1.3 the relay chain"
 "$top/spdm-relay/build.sh"

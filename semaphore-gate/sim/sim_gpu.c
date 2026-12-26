@@ -511,9 +511,15 @@ static void sim_execute(const uvm_push_t *push)
                 break;
 
             case SIM_OP_COPY:
+                if (sim_fault == SIM_CORRUPT && i == push->op_count - 1 && op->size > 0) {
+                    /* The damaged byte lands first. Were the copy made whole and damaged
+                       afterwards, a test that polls for the answer could see it right. */
+                    *(NvU8 *)(uintptr_t)op->dst = *(const NvU8 *)(uintptr_t)op->src ^ 0xff;
+                    __sync_synchronize();
+                    memcpy((NvU8 *)(uintptr_t)op->dst + 1, (const NvU8 *)(uintptr_t)op->src + 1, op->size - 1);
+                    break;
+                }
                 memcpy((void *)(uintptr_t)op->dst, (void *)(uintptr_t)op->src, op->size);
-                if (sim_fault == SIM_CORRUPT && i == push->op_count - 1)
-                    *(NvU8 *)(uintptr_t)op->dst ^= 0xff;
                 break;
 
             case SIM_OP_DECRYPT: {

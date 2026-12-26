@@ -16,7 +16,7 @@ How we rented the machines, on [Verda](https://verda.com) (formerly DataCrunch, 
 
 - **An ordinary GPU VM, for timing without confidential computing:** "1x RTX PRO 6000" (`1RTXPRO6000.30V`), image "Ubuntu 24.04 + CUDA 13.4 Open", $3.32 an hour with its disk on December 20. It had driver 580.196.07 and a ConnectX function, whose RDMA driver needs `linux-modules-extra`. Its timings prove nothing about the GPU's identity (step 4 of `semaphore-gate/`).
 - **Use on demand, not spot.** A spot VM can be taken back at any moment.
-- **Put all of them in one location** (we used FIN-03), so they share a private network.
+- **Put all of them in one location** (we used FIN-03), on one subnet of a private network. That is chosen when each VM is started: see "Start a VM".
 - **Larger confidential GPUs.** Verda also lists B200 CC and B300 CC, as 4 or 8 GPUs only, at about $14 a GPU-hour. Its documents don't say whether a confidential VM gets an RDMA card on InfiniBand; ask them before booking.
 
 ## Set up once
@@ -27,9 +27,9 @@ How we rented the machines, on [Verda](https://verda.com) (formerly DataCrunch, 
 
 ## Start a VM
 
-Choose the instance type, location, image, SSH key, and the default 50 GB disk; about 30 GB stays free after the build. The charge starts when the VM starts. The console shows its public address (for SSH) and its private address (for the rounds). Log in as root: `ssh -i ~/.ssh/dblv root@ADDRESS`.
+**Choose the network before the VM starts. It can't be changed afterwards.** On the deploy page, tick the **Private networks** filter: not every instance type in FIN-03 can be put on one. In the **Network** step choose **Public + Private IP**, and the same subnet for every VM (**Create new** makes the first one). In FIN-03 the default is still **Public only**. On December 26, 2026 a `CPU-TURIN.4V.16G` started that way had a virtio network card, with no private address, no RDMA device and no hardware time stamps, which stages 2 and 4 need. Started again with a private address, the same instance type had a ConnectX function.
 
-**Put every VM on a private network.** In the deploy form's Network step choose **Public + Private IP**, and the same subnet for all of them (with the API: `private_ip` and `public_ip` set to `auto`, and the `subnet`). The default, public only, gives a VM a virtio network card: it has no private address and no RDMA device, so `scripts/cpu-vms/setup-vm.sh` finds nothing and stages 2 and 4 can't run. On a private network the VM gets a ConnectX function, and inside it only the private address shows.
+Choose the instance type, location, image, SSH key, and the default 50 GB disk; about 30 GB stays free after the build. The charge starts when the VM starts. The console shows its public address (for SSH) and its private address (for the rounds). Log in as root: `ssh -i ~/.ssh/dblv root@ADDRESS`.
 
 ## Things that differ from other clouds
 

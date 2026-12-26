@@ -51,14 +51,14 @@ static bool send_message(live_link_t *link, const live_message_t *message)
 }
 
 /*
- * The next message of a type and round from the Sentry, within the time
- * allowed. Others (stale ones, or from elsewhere) are dropped.
+ * The next message of a type and round from the Sentry, before the deadline.
+ * Others (stale ones, or from elsewhere) are dropped, but for one: with
+ * `answer` given, the nonce of that answer's round, come again. The Sentry
+ * sends it when the answer did not arrive, so the answer goes out again.
  */
-static bool receive_message(live_link_t *link, uint32_t type, uint32_t seq, live_message_t *message, uint64_t *t_rx,
-                            uint64_t *port_rx)
+static bool receive_message(live_link_t *link, uint32_t type, uint32_t seq, uint64_t deadline,
+                            const live_message_t *answer, live_message_t *message, uint64_t *t_rx, uint64_t *port_rx)
 {
-    const uint64_t deadline = live_now_ns() + (uint64_t)link->timeout_ms * 1000000ull;
-
     for (;;) {
         struct sockaddr_storage from;
         socklen_t from_size = sizeof(from);
@@ -70,11 +70,15 @@ static bool receive_message(live_link_t *link, uint32_t type, uint32_t seq, live
                                      (struct sockaddr *)&from, &from_size);
         uint64_t now = live_now_ns();
 
-        if (got == (ssize_t)sizeof(*message) && message->magic == LIVE_MAGIC && message->type == type &&
-            message->seq == seq && from_size == link->peer_size && memcmp(&from, &link->peer, from_size) == 0) {
-            *t_rx = now;
-            *port_rx = stamp;
-            return true;
+        if (got == (ssize_t)sizeof(*message) && message->magic == LIVE_MAGIC && from_size == link->peer_size &&
+            memcmp(&from, &link->peer, from_size) == 0) {
+            if (message->type == type && message->seq == seq) {
+                *t_rx = now;
+                *port_rx = stamp;
+                return true;
+            }
+            if (answer && message->type == LIVE_NONCE && message->seq == answer->seq && send_message(link, answer))
+                link->answered_again++;
         }
         if (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
             snprintf(link->error, sizeof(link->error), "receive failed: %s", strerror(errno));
@@ -88,7 +92,9 @@ static bool receive_message(live_link_t *link, uint32_t type, uint32_t seq, live
 bool live_link_open(live_link_t *link, const char *address, uint16_t port, unsigned wait_seconds)
 {
     struct sockaddr_in where;
-    struct timeval tick = { 0, 100000 };    /* blocking receives wake every 0.1 s to check the time */
+    /* Blocking receives wake to check the time: every 0.1 s, or for a short time limit every sixteenth of it,
+       so that READY is said again when it is due. */
+    struct timeval tick = { 0, link->timeout_ms < 1600 ? (long)link->timeout_ms * 1000 / 16 + 1 : 100000 };
     const uint64_t deadline = live_now_ns() + (uint64_t)wait_seconds * 1000000000ull;
     live_message_t hello;
 
@@ -309,7 +315,7 @@ void *live_link_serve(void *argument)
 {
     live_link_t *link = argument;
     volatile UVM_TEST_DBLV_GATE_MAILBOX *box = link->box;
-    live_message_t message;
+    live_message_t message, ready, answer;
     uint32_t k, port_ns = 0;
 
     if (link->cpu >= 0) {
@@ -354,11 +360,31 @@ void *live_link_serve(void *argument)
             goto out;
         }
 
-        /* The Sentry's nonce, into the mailbox: the nonce first, then the round number. */
-        if (!receive_message(link, LIVE_NONCE, k, &message, &t_rx, &port_rx)) {
-            if (!link->error[0])
-                snprintf(link->error, sizeof(link->error), "no nonce for round %u", k);
-            goto out;
+        /*
+         * The Sentry's nonce, into the mailbox: the nonce first, then the round
+         * number. UDP can lose the READY or the nonce, so READY is said again,
+         * every eighth of the time allowed, until the nonce comes. Meanwhile a
+         * repeat of the last round's nonce gets that round's answer again.
+         * See live_proto.h.
+         */
+        ready = message;
+        deadline = live_now_ns() + (uint64_t)link->timeout_ms * 1000000ull;
+        for (;;) {
+            const uint64_t again = live_now_ns() + (uint64_t)link->timeout_ms * 1000000ull / 8;
+
+            if (receive_message(link, LIVE_NONCE, k, again < deadline ? again : deadline, k > 1 ? &answer : NULL,
+                                &message, &t_rx, &port_rx))
+                break;
+            if (link->error[0] || link->stop || live_now_ns() > deadline) {
+                if (!link->error[0])
+                    snprintf(link->error, sizeof(link->error), "no nonce for round %u", k);
+                goto out;
+            }
+            if (!send_message(link, &ready)) {
+                snprintf(link->error, sizeof(link->error), "cannot send READY %u again: %s", k, strerror(errno));
+                goto out;
+            }
+            link->said_again++;
         }
         memcpy((void *)box->down.iv, message.iv, sizeof(message.iv));
         memcpy((void *)box->down.cipher, message.cipher, sizeof(message.cipher));
@@ -397,6 +423,7 @@ void *live_link_serve(void *argument)
             snprintf(link->error, sizeof(link->error), "cannot send ANSWER %u: %s", k, strerror(errno));
             goto out;
         }
+        answer = message;                   /* kept, should the Sentry ask for it again */
         /* With port stamps: the answer's departure, for the next READY. Outside the time measured. */
         port_ns = 0;
         if (link->hw_stamps && port_rx && live_hwstamp_departure(link->socket, 5000, &port_tx) && port_tx > port_rx)

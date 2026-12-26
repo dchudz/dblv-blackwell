@@ -9,6 +9,25 @@
  *   runner  ANSWER(k, ...) ->  Sentry     the GPU's answer and the host's stamps. Clock stops.
  *   runner  BYE            ->  Sentry     the run is over
  *
+ * UDP can lose any of these, and a strict round that never gets its nonce
+ * stops the GPU's channel. So each side sends its last message again when
+ * the other shows that it did not arrive. Nothing new is made for a round:
+ *
+ *   - While no nonce comes, the runner says READY(k) again, every eighth of
+ *     its time limit.
+ *   - A READY(k) or READY(k+1) that reaches the Sentry while it waits for
+ *     answer k asks again: nonce k or answer k was lost, or only late. The
+ *     Sentry sends the same sealed nonce again. It never seals twice for
+ *     one IV.
+ *   - A NONCE(k-1) that reaches the runner while it waits for nonce k asks
+ *     for answer k-1 again. The runner sends the same answer again.
+ *   - The runner's first READY tells the Sentry that its HELLO arrived,
+ *     should the runner's own HELLO be lost.
+ *   - READYs said again while the Sentry waits out its gap are dropped
+ *     before the nonce goes out: they ask for that nonce.
+ *
+ * The last round's answer is not covered: nothing follows it.
+ *
  * Plain definitions, so that the Sentry's side can include this file too.
  */
 

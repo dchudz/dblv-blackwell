@@ -16,12 +16,15 @@
  *   - While no nonce comes, the runner says READY(k) again, every eighth of
  *     its time limit.
  *   - A READY(k) or READY(k+1) that reaches the Sentry while it waits for
- *     answer k means that nonce k or answer k was lost. The Sentry sends the
- *     same sealed nonce again. It never seals twice for one IV.
- *   - A NONCE(k-1) that reaches the runner while it waits for nonce k means
- *     that answer k-1 was lost. The runner sends that answer again.
+ *     answer k asks again: nonce k or answer k was lost, or only late. The
+ *     Sentry sends the same sealed nonce again. It never seals twice for
+ *     one IV.
+ *   - A NONCE(k-1) that reaches the runner while it waits for nonce k asks
+ *     for answer k-1 again. The runner sends the same answer again.
  *   - The runner's first READY tells the Sentry that its HELLO arrived,
  *     should the runner's own HELLO be lost.
+ *   - READYs said again while the Sentry waits out its gap are dropped
+ *     before the nonce goes out: they ask for that nonce.
  *
  * The last round's answer is not covered: nothing follows it.
  *

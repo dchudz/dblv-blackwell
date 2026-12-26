@@ -92,7 +92,9 @@ static bool receive_message(live_link_t *link, uint32_t type, uint32_t seq, uint
 bool live_link_open(live_link_t *link, const char *address, uint16_t port, unsigned wait_seconds)
 {
     struct sockaddr_in where;
-    struct timeval tick = { 0, 100000 };    /* blocking receives wake every 0.1 s to check the time */
+    /* Blocking receives wake to check the time: every 0.1 s, or for a short time limit every sixteenth of it,
+       so that READY is said again when it is due. */
+    struct timeval tick = { 0, link->timeout_ms < 1600 ? (long)link->timeout_ms * 1000 / 16 + 1 : 100000 };
     const uint64_t deadline = live_now_ns() + (uint64_t)wait_seconds * 1000000000ull;
     live_message_t hello;
 

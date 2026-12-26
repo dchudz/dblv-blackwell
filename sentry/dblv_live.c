@@ -59,11 +59,11 @@
  * difference, and with it the means to forge.
  *
  * Over UDP a message can be lost. A READY that reaches the Sentry while it
- * waits for an answer says that the runner lacks the nonce, or has sent an
- * answer that did not arrive: the Sentry sends the same sealed nonce again,
- * never a new one. That round's answer is checked like any other, but
- * either copy of the nonce may have started it, so its times are left out
- * of the summaries. See ../semaphore-gate/live_proto.h.
+ * waits for an answer asks again: the runner lacks the nonce, or has sent
+ * an answer that did not arrive. The Sentry sends the same sealed nonce
+ * again, never a new one. That round's answer is checked like any other,
+ * but either copy of the nonce may have started it, so its times are left
+ * out of the summaries. See ../semaphore-gate/live_proto.h.
  *
  * Exit status 0 if every round's answer checked.
  */
@@ -836,7 +836,8 @@ keys_done:
         uint8_t nonce[16], plain[16], iv[12];
         uint64_t t_send, t_recv, start, deadline, port_tx = 0, port_rx = 0;
         round_t *r = &results[done];
-        bool answered = false;
+        bool answered = false, left = false;
+        int queued;
 
         /* The round is queued: seal a fresh nonce for the IV the host names, and only for a later one. */
         if (have_ready) {
@@ -879,8 +880,12 @@ keys_done:
             ;
 
         /* READYs said again during the gap wait on the socket. They ask for the nonce that goes out next. */
-        while (recv(sock, &message, sizeof(message), MSG_DONTWAIT) >= 0)
-            ;
+        for (queued = 0; queued < 64 && !left && recv(sock, &message, sizeof(message), MSG_DONTWAIT) >= 0; queued++)
+            left = message.magic == LIVE_MAGIC && message.type == LIVE_BYE;
+        if (left) {
+            printf("round %u: no answer\n", k);
+            break;
+        }
         if (hw_stamps)
             live_hwstamp_drain(sock);
         t_send = now_ns();
@@ -891,9 +896,10 @@ keys_done:
 
         /*
          * The answer, within the round's time. A READY in its place, for this
-         * round or the next, says that the runner lacks the nonce or that its
-         * answer was lost: the same sealed nonce goes out again, and a runner
-         * that has answered answers again. A READY for the next round is kept.
+         * round or the next, asks again: the runner lacks the nonce, or its
+         * answer did not arrive, or the two only crossed on the way. The same
+         * sealed nonce goes out again, and a runner that has answered answers
+         * again. A READY for the next round is kept.
          */
         deadline = t_send + timeout_ms * 1000000ull;
         while (receive(sock, busy_poll, deadline, 0, 0, &message, &t_recv, hw_stamps != NULL, &port_rx)) {

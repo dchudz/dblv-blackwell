@@ -58,6 +58,13 @@
  * sealed for. Two nonces sealed under one key and IV would give away their
  * difference, and with it the means to forge.
  *
+ * Over UDP a message can be lost. A READY that reaches the Sentry while it
+ * waits for an answer says that the runner lacks the nonce, or has sent an
+ * answer that did not arrive: the Sentry sends the same sealed nonce again,
+ * never a new one. That round's answer is checked like any other, but
+ * either copy of the nonce may have started it, so its times are left out
+ * of the summaries. See ../semaphore-gate/live_proto.h.
+ *
  * Exit status 0 if every round's answer checked.
  */
 
@@ -110,12 +117,8 @@ typedef struct
     bool split;             /* wire and own are known (the next round brought the host's interval) */
     uint32_t flags;
     bool good;
-    bool resent;            /* UDP: the nonce was sent more than once, so the times are not a clean round's */
+    bool resent;            /* UDP: the nonce went out more than once, so rtt may count from the wrong copy */
 } round_t;
-
-/* The Sentry's own marks in a round's flags, above the host's. */
-#define SENTRY_FLAG_RESENT      0x10000     /* the nonce was sent again, after a repeated READY */
-#define SENTRY_FLAG_NO_ANSWER   0x20000     /* the host went on to the next round: the answer was lost */
 
 static uint64_t now_ns(void)
 {
@@ -210,7 +213,7 @@ static void summarize_split(const char *label, const round_t *rounds, size_t cou
     size_t n = 0, i;
 
     for (i = 0; i < count; i++)
-        if (rounds[i].good && rounds[i].split && !rounds[i].resent)
+        if (rounds[i].good && rounds[i].split)
             some[n++] = rounds[i];
     summarize(label, some, n, offset);
     free(some);
@@ -597,6 +600,7 @@ static void usage(void)
                     "                         [--pull-stamps]]\n");
 }
 
+/* The next message of a type and round, or with type 0 the next one whatever it is. False at a BYE or the deadline. */
 static bool receive(int sock, bool busy_poll, uint64_t deadline, uint32_t type, uint32_t seq,
                     live_message_t *message, uint64_t *t_rx, bool hw_stamps, uint64_t *port_rx)
 {
@@ -610,7 +614,7 @@ static bool receive(int sock, bool busy_poll, uint64_t deadline, uint32_t type, 
         if (got == (ssize_t)sizeof(*message) && message->magic == LIVE_MAGIC) {
             if (message->type == LIVE_BYE)
                 return false;
-            if (message->type == type && message->seq == seq) {
+            if (type == 0 || (message->type == type && message->seq == seq)) {
                 *t_rx = now;
                 if (port_rx)
                     *port_rx = stamp;
@@ -622,44 +626,6 @@ static bool receive(int sock, bool busy_poll, uint64_t deadline, uint32_t type, 
         }
         if (now > deadline)
             return false;
-    }
-}
-
-/*
- * UDP, while a round's answer is awaited. Besides the answer, the host may
- * say READY for the same round again, because no nonce reached it; or READY
- * for the next round, because it has answered and the answer was lost.
- */
-typedef enum { GOT_NOTHING, GOT_ANSWER, GOT_READY_AGAIN, GOT_NEXT_READY } got_t;
-
-static got_t receive_answer(int sock, bool busy_poll, uint64_t deadline, uint32_t seq, live_message_t *message,
-                            uint64_t *t_rx, bool hw_stamps, uint64_t *port_rx)
-{
-    for (;;) {
-        uint64_t stamp = 0;
-        ssize_t got = hw_stamps ? live_hwstamp_recv(sock, message, sizeof(*message), busy_poll ? MSG_DONTWAIT : 0,
-                                                    NULL, NULL, &stamp)
-                                : recv(sock, message, sizeof(*message), busy_poll ? MSG_DONTWAIT : 0);
-        uint64_t now = now_ns();
-
-        if (got == (ssize_t)sizeof(*message) && message->magic == LIVE_MAGIC) {
-            if (message->type == LIVE_BYE)
-                return GOT_NOTHING;
-            if (message->type == LIVE_ANSWER && message->seq == seq) {
-                *t_rx = now;
-                *port_rx = stamp;
-                return GOT_ANSWER;
-            }
-            if (message->type == LIVE_READY && message->seq == seq)
-                return GOT_READY_AGAIN;
-            if (message->type == LIVE_READY && message->seq == seq + 1)
-                return GOT_NEXT_READY;
-        }
-        else if (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-            return GOT_NOTHING;
-        }
-        if (now > deadline)
-            return GOT_NOTHING;
     }
 }
 
@@ -677,10 +643,10 @@ int main(int argc, char **argv)
     struct sockaddr_in where;
     struct timeval tick = { 0, 100000 };
     live_message_t message, sealed, next_ready;
-    bool have_next_ready = false;
+    bool have_ready = false;    /* next_ready holds the next round's READY, come early */
     round_t *results;
     FILE *key_file, *out = NULL;
-    size_t done = 0, good = 0, sent_again = 0, lost_answers = 0, i;
+    size_t done = 0, good = 0, resent = 0, i;
     uint64_t t_rx;
     int sock, a;
     char *end;
@@ -841,15 +807,22 @@ keys_done:
         }
     }
 
-    /* HELLO, until the runner answers. */
+    /* HELLO, until the runner answers. Its first READY will do as well: it says none before it has our HELLO. */
     for (i = 0; ; i++) {
         memset(&message, 0, sizeof(message));
         message.magic = LIVE_MAGIC;
         message.type = LIVE_HELLO;
         message.value = (uint32_t)rounds;
         send(sock, &message, sizeof(message), 0);
-        if (receive(sock, false, now_ns() + 500000000ull, LIVE_HELLO, 0, &message, &t_rx, hw_stamps != NULL, NULL))
-            break;
+        if (receive(sock, false, now_ns() + 500000000ull, 0, 0, &message, &t_rx, hw_stamps != NULL, NULL)) {
+            if (message.type == LIVE_HELLO && message.seq == 0)
+                break;
+            if (message.type == LIVE_READY && message.seq == 1) {
+                next_ready = message;
+                have_ready = true;
+                break;
+            }
+        }
         if (i == 120) {
             fprintf(stderr, "dblv_live: no answer from the runner at %s port %lu\n", host, port);
             return 1;
@@ -861,15 +834,14 @@ keys_done:
     for (done = 0; done < rounds; done++) {
         const uint32_t k = (uint32_t)done + 1;
         uint8_t nonce[16], plain[16], iv[12];
-        uint64_t t_send, t_last, t_recv = 0, start, port_tx = 0, port_rx = 0;
+        uint64_t t_send, t_recv, start, deadline, port_tx = 0, port_rx = 0;
         round_t *r = &results[done];
-        got_t got;
+        bool answered = false;
 
         /* The round is queued: seal a fresh nonce for the IV the host names, and only for a later one. */
-        if (have_next_ready) {
-            /* Its READY came while the last round's answer was awaited. */
+        if (have_ready) {
             message = next_ready;
-            have_next_ready = false;
+            have_ready = false;
         }
         else if (!receive(sock, busy_poll, now_ns() + timeout_ms * 1000000ull, LIVE_READY, k, &message, &t_rx,
                           hw_stamps != NULL, NULL)) {
@@ -899,53 +871,57 @@ keys_done:
         memcpy(message.iv, iv, sizeof(iv));
         if (!gcm_seal(h2d, iv, nonce, message.cipher, message.tag))
             break;
+        sealed = message;
 
         /* The gap: the round waits on the GPU, queued, for as long as the Sentry likes. */
         start = now_ns();
         while (now_ns() - start < gap_us * 1000ull)
             ;
 
+        /* READYs said again during the gap wait on the socket. They ask for the nonce that goes out next. */
+        while (recv(sock, &message, sizeof(message), MSG_DONTWAIT) >= 0)
+            ;
         if (hw_stamps)
             live_hwstamp_drain(sock);
-        sealed = message;
-        t_send = t_last = now_ns();
-        if (send(sock, &message, sizeof(message), 0) != (ssize_t)sizeof(message)) {
+        t_send = now_ns();
+        if (send(sock, &sealed, sizeof(sealed), 0) != (ssize_t)sizeof(sealed)) {
             printf("round %u: cannot send the nonce: %s\n", k, strerror(errno));
             break;
         }
+
         /*
-         * The answer. UDP can lose the nonce, and the host then says READY for
-         * this round again: it gets the same sealed nonce again, never a new
-         * one for the same IV. If the host says READY for the next round, it
-         * has answered, and the answer was lost: the round is recorded as
-         * unanswered, and the run goes on.
+         * The answer, within the round's time. A READY in its place, for this
+         * round or the next, says that the runner lacks the nonce or that its
+         * answer was lost: the same sealed nonce goes out again, and a runner
+         * that has answered answers again. A READY for the next round is kept.
          */
-        for (;;) {
-            got = receive_answer(sock, busy_poll, t_send + timeout_ms * 1000000ull, k, &message, &t_recv,
-                                 hw_stamps != NULL, &port_rx);
-            if (got != GOT_READY_AGAIN)
+        deadline = t_send + timeout_ms * 1000000ull;
+        while (receive(sock, busy_poll, deadline, 0, 0, &message, &t_recv, hw_stamps != NULL, &port_rx)) {
+            if (message.type == LIVE_ANSWER && message.seq == k) {
+                answered = true;
                 break;
-            if (now_ns() - t_last < LIVE_RESEND_QUIET_MS * 1000000ull)
-                continue;       /* a repeat that was on its way before the nonce went out */
-            if (send(sock, &sealed, sizeof(sealed), 0) != (ssize_t)sizeof(sealed))
+            }
+            if (t_recv > deadline)
                 break;
-            t_last = now_ns();
+            if (message.type != LIVE_READY || (message.seq != k && (message.seq != k + 1 || k == rounds)))
+                continue;       /* stale */
+            if (message.seq == k + 1) {
+                next_ready = message;
+                have_ready = true;
+            }
+            if (send(sock, &sealed, sizeof(sealed), 0) != (ssize_t)sizeof(sealed)) {
+                printf("round %u: cannot send the nonce again: %s\n", k, strerror(errno));
+                break;
+            }
             r->resent = true;
         }
-        if (got == GOT_NEXT_READY) {
-            next_ready = message;
-            have_next_ready = true;
-            r->flags = SENTRY_FLAG_NO_ANSWER | (r->resent ? SENTRY_FLAG_RESENT : 0);
-            lost_answers++;
-            nv_wipe(nonce, sizeof(nonce));
-            continue;
-        }
-        if (got != GOT_ANSWER) {
+        if (!answered) {
             printf("round %u: no answer\n", k);
             break;
         }
 
         r->rtt = t_recv - t_send;
+        resent += r->resent;
         if (hw_stamps && port_rx && live_hwstamp_departure(sock, 5000, &port_tx) && port_rx > port_tx) {
             r->port = port_rx - port_tx;
             r->own = r->rtt > r->port ? r->rtt - r->port : 0;
@@ -959,14 +935,9 @@ keys_done:
         r->good = message.value == 0 && gcm_open(d2h, message.iv, message.cipher, message.tag, plain) &&
                   memcmp(plain, nonce, sizeof(nonce)) == 0;
         good += r->good;
-        if (r->resent) {
-            r->flags |= SENTRY_FLAG_RESENT;
-            sent_again++;
-        }
         nv_wipe(nonce, sizeof(nonce));
         nv_wipe(plain, sizeof(plain));
     }
-    nv_wipe(&sealed, sizeof(sealed));
     nv_wipe(h2d, sizeof(h2d));
     nv_wipe(d2h, sizeof(d2h));
     close(sock);
@@ -978,22 +949,21 @@ report:
         out = fopen(out_path, "w");
         if (out) {
             fprintf(out, "round,rtt_ns,host_ns,in_ns,ring_ns,gpu_ns,out_ns,flags,good,ack_ns,back_ns,rest_ns,spread_ns,"
-                         "card_host_ns,wire_ns,own_ns,split,port_ns\n");
+                         "card_host_ns,wire_ns,own_ns,split,port_ns,resent\n");
             for (i = 0; i < done; i++)
                 fprintf(out, "%zu,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
-                             ",0x%x,%d,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%d,%" PRIu64 "\n",
+                             ",0x%x,%d,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%d,%" PRIu64 ",%d\n",
                         i + 1, results[i].rtt, results[i].host, results[i].in, results[i].ring, results[i].gpu,
                         results[i].out, results[i].flags, results[i].good, results[i].ack, results[i].back,
                         results[i].rest, results[i].spread, results[i].card_host, results[i].wire, results[i].own,
-                        results[i].split, results[i].port);
+                        results[i].split, results[i].port, results[i].resent);
             fclose(out);
         }
     }
 
     printf("rounds: %zu of %lu, answers that check: %zu\n", done, rounds, good);
-    if (sent_again || lost_answers)
-        printf("lost on the way: the nonce sent again in %zu rounds, the answer never came in %zu (neither kind is in the times below)\n",
-               sent_again, lost_answers);
+    if (resent)
+        printf("the nonce was sent again in %zu rounds; their times are left out below\n", resent);
     summarize("Sentry: nonce sent to answer back", results, done, offsetof(round_t, rtt));
     summarize(card_times ? "host: card receipt to answer out" : "host: nonce in to answer out", results, done,
               offsetof(round_t, host));
@@ -1028,8 +998,7 @@ report:
         summarize_split("  the host's port: in to out", results, done, offsetof(round_t, card_host));
         summarize_split("  the wire: port less host's port", results, done, offsetof(round_t, wire));
     }
-    /* An answer lost on the way is a round not counted, not a round that failed. */
-    printf("%s\n", good + lost_answers == rounds ? "PASS" : "FAIL");
+    printf("%s\n", good == rounds ? "PASS" : "FAIL");
     free(results);
-    return good + lost_answers == rounds ? 0 : 1;
+    return good == rounds ? 0 : 1;
 }

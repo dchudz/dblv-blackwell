@@ -244,8 +244,9 @@ int main(int argc, char **argv)
     printf("sim_live: the test ran %u of %u rounds, %u flagged, status 0x%x; the link served %u%s%s\n",
            params.rounds_done, link.rounds, flagged, run_status, link.served,
            link.error[0] ? ": " : "", link.error);
-    if (link.resent)
-        printf("sim_live: READY was said again %u times, for want of a nonce\n", link.resent);
+    if (link.said_again || link.answered_again)
+        printf("sim_live: sent again over UDP: READY %u times, an answer %u times\n", link.said_again,
+               link.answered_again);
 
     memset(&params, 0, sizeof(params));
     params.mode = UVM_TEST_DBLV_GATE_MODE_RELEASE;

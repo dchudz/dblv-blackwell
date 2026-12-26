@@ -104,25 +104,43 @@ wait "$host"
 [ "$sentry_code" -ne 0 ] && grep -q "answers that check: 0" "$work/sentry5.log" \
     && ok "no answer checks: a nonce in the clear is not one the GPU can open" || bad "the plain Sentry should have failed (exit $sentry_code)"
 
-echo "6. a READY, a nonce and an answer lost on the way"
+echo "6. the runner's hello, a READY, a nonce and an answer lost on the way"
 port=$((port + 1))
 front=$((port + 1000))
 "$work/sim_live" "$work/key" 8 --port "$port" > "$work/host6.log" 2>&1 &
 host=$!
-python3 "$sim/udp_drop.py" "$front" "$port" ready:3 nonce:5 answer:7 > "$work/drop6.log" 2>&1 &
+python3 "$sim/udp_drop.py" "$front" "$port" hello ready:3 nonce:5 answer:7 > "$work/drop6.log" 2>&1 &
 relay=$!
-sleep 0.5
+for try in $(seq 50); do grep -q listening "$work/drop6.log" && break; sleep 0.1; done
 "$live" "$work/key" 8 --port "$front" --rounds 12 --gap-us 20 > "$work/sentry6.log" 2>&1
+sentry_code=$?
 wait "$host"
 host_code=$?
 wait "$relay"
-grep -q "rounds: 12 of 12, answers that check: 11" "$work/sentry6.log" \
-    && grep -q "the nonce sent again in 1 rounds, the answer never came in 1" "$work/sentry6.log" \
-    && ok "the Sentry finished all 12 rounds: one nonce sent again, one answer lost, the other 11 check" \
-    || bad "the Sentry's run with lost messages: $(grep -E '^rounds|^lost|no answer|never posted' "$work/sentry6.log" | tr '\n' ' ')"
-[ "$host_code" -eq 0 ] && grep -q "READY was said again 2 times" "$work/host6.log" \
-    && ok "the host ran every round, none flagged, and said READY again twice" \
-    || bad "the host's run with lost messages: $(grep '^sim_live:' "$work/host6.log" | tr '\n' ' ')"
+grep -q "udp_drop: lost answer:7 hello nonce:5 ready:3$" "$work/drop6.log" \
+    && ok "the relay lost each of the four once" || bad "the relay: $(cat "$work/drop6.log" | tr '\n' ' ')"
+[ "$sentry_code" -eq 0 ] && grep -q "rounds: 12 of 12, answers that check: 12" "$work/sentry6.log" \
+    && grep -Eq "the nonce was sent again in ([2-9]|1[0-2]) rounds" "$work/sentry6.log" \
+    && ok "the Sentry sent a nonce again for the lost nonce and for the lost answer, and all 12 answers check" \
+    || bad "the Sentry's run with lost messages (exit $sentry_code): $(grep -E '^rounds|sent again|no answer|never posted' "$work/sentry6.log" | tr '\n' ' ')"
+[ "$host_code" -eq 0 ] && grep -Eq "READY ([2-9]|[1-9][0-9]+) times, an answer [1-9][0-9]* times" "$work/host6.log" \
+    && ok "the host ran every round, none flagged: it said READY again at least twice and sent an answer again" \
+    || bad "the host's run with lost messages (exit $host_code): $(grep '^sim_live:' "$work/host6.log" | tr '\n' ' ')"
+
+echo "7. a Sentry whose gap outlasts the runner's wait to say READY again"
+port=$((port + 1))
+"$work/sim_live" "$work/key" 8 --port "$port" > "$work/host7.log" 2>&1 &
+host=$!
+sleep 0.5
+"$live" "$work/key" 8 --port "$port" --rounds 3 --gap-us 450000 > "$work/sentry7.log" 2>&1
+sentry_code=$?
+wait "$host"
+host_code=$?
+[ "$sentry_code" -eq 0 ] && [ "$host_code" -eq 0 ] && grep -q "answers that check: 3" "$work/sentry7.log" \
+    && grep -Eq "READY [1-9][0-9]* times, an answer 0 times" "$work/host7.log" \
+    && ! grep -Eq "the nonce was sent again in [23] rounds" "$work/sentry7.log" \
+    && ok "READYs said again during the gap are not taken for lost nonces" \
+    || bad "the slow Sentry's run (exit $sentry_code, host $host_code): $(grep -E '^rounds|sent again|no answer' "$work/sentry7.log" | tr '\n' ' ') $(grep 'sent again' "$work/host7.log")"
 
 echo
 [ "$failures" -eq 0 ] && echo "all checks passed" || echo "$failures checks FAILED"

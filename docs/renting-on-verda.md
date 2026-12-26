@@ -27,7 +27,7 @@ How we rented the machines, on [Verda](https://verda.com) (formerly DataCrunch, 
 
 ## Start a VM
 
-**Choose the network before the VM starts. It can't be changed afterwards.** On the deploy page, tick the **Private networks** filter: not every instance type in FIN-03 can be put on one. In the **Network** step choose **Public + Private IP**, and the same subnet for every VM (**Create new** makes the first one). In FIN-03 the default is still **Public only**. On December 26, 2026 a `CPU-TURIN.4V.16G` started that way had a virtio network card, with no private address, no RDMA device and no hardware time stamps, which stages 2 and 4 need. Started again with a private address, the same instance type had a ConnectX function.
+**Choose the network before the VM starts. It can't be changed afterwards.** On the deploy page, tick the **Private networks** filter: not every instance type in FIN-03 can be put on one. In the **Network** step choose **Public + Private IP**, and the same subnet for every VM (**Create new** makes the first one). In FIN-03 the default is still **Public only**, and Verda offers private networks, a beta, in FIN-03 and us-southwest-1 only. On December 26, 2026 a `CPU-TURIN.4V.16G` started that way had a virtio network card, with no private address, no RDMA device and no hardware time stamps, which stages 2 and 4 need. Started again with a private address, the same instance type had a ConnectX function.
 
 Choose the instance type, location, image, SSH key, and the default 50 GB disk; about 30 GB stays free after the build. The charge starts when the VM starts. The console shows its public address (for SSH) and its private address (for the rounds). Log in as root: `ssh -i ~/.ssh/dblv root@ADDRESS`.
 

@@ -666,6 +666,15 @@ void uvm_push_end(uvm_push_t *push)
         sim_staged = true;
     else
         sim_launch_locked(false);
+
+    /* The fault: held work that starts anyway. A GPU would have run it long
+       before a nonce or a park time is over, so it is run to its end here.
+       Otherwise a scenario depends on whether the GPU thread or the Sentry's
+       wakes first, and a late GPU thread turns the fault into a good round. */
+    if (hold && sim_fault == SIM_EARLY_LAUNCH) {
+        while (!sim_work_done && !sim_shutdown)
+            pthread_cond_wait(&sim_wake, &sim_lock);
+    }
     pthread_mutex_unlock(&sim_lock);
 }
 

@@ -27,7 +27,7 @@ How we rented the machines, on [Verda](https://verda.com) (formerly DataCrunch, 
 
 ## Start a VM
 
-**In the Network step, choose Public + Private IP, with the same subnet for every VM.** With the default, Public only, a CPU VM came up with no RDMA device, which stages 2 and 4 need.
+In the **Network** step, choose **Public + Private IP**, with the same subnet for every VM. The default, **Public only**, gives a VM no private address, and stages 2 and 4 need one.
 
 Choose the instance type, location, image, SSH key, and the default 50 GB disk; about 30 GB stays free after the build. The charge starts when the VM starts. The console shows its public address (for SSH) and its private address (for the rounds). Log in as root: `ssh -i ~/.ssh/dblv root@ADDRESS`.
 

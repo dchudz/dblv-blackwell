@@ -666,6 +666,18 @@ void uvm_push_end(uvm_push_t *push)
         sim_staged = true;
     else
         sim_launch_locked(false);
+
+    /* The fault: held work that starts anyway. The simulator runs it to its
+       end before the test goes on, so that it finishes on what was in place
+       when it was queued. That is the case the scenarios with this fault
+       check for. Without the wait they depend on whether the GPU thread or
+       the test's next step comes first, and a late GPU thread can turn the
+       fault into a good round. Held work has no semaphore acquire, so it
+       never waits for the caller. */
+    if (hold && sim_fault == SIM_EARLY_LAUNCH) {
+        while (!sim_work_done && !sim_shutdown)
+            pthread_cond_wait(&sim_wake, &sim_lock);
+    }
     pthread_mutex_unlock(&sim_lock);
 }
 

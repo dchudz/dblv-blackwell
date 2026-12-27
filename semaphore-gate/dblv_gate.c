@@ -856,6 +856,9 @@ int main(int argc, char **argv)
 #endif
         printf("live: the network thread served %u of %u rounds%s%s\n", link.served, link.rounds,
                link.error[0] ? "; " : "", link.error);
+        if (link.said_again || link.answered_again)
+            printf("live: sent again over UDP: READY %u times, an answer %u times\n", link.said_again,
+                   link.answered_again);
     }
 
     for (done = 0; done < params->rounds_done; done++) {

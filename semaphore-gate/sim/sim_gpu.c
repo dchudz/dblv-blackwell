@@ -511,9 +511,15 @@ static void sim_execute(const uvm_push_t *push)
                 break;
 
             case SIM_OP_COPY:
+                if (sim_fault == SIM_CORRUPT && i == push->op_count - 1 && op->size > 0) {
+                    /* The damaged byte lands first. Were the copy made whole and damaged
+                       afterwards, a test that polls for the answer could see it right. */
+                    *(NvU8 *)(uintptr_t)op->dst = *(const NvU8 *)(uintptr_t)op->src ^ 0xff;
+                    __sync_synchronize();
+                    memcpy((NvU8 *)(uintptr_t)op->dst + 1, (const NvU8 *)(uintptr_t)op->src + 1, op->size - 1);
+                    break;
+                }
                 memcpy((void *)(uintptr_t)op->dst, (void *)(uintptr_t)op->src, op->size);
-                if (sim_fault == SIM_CORRUPT && i == push->op_count - 1)
-                    *(NvU8 *)(uintptr_t)op->dst ^= 0xff;
                 break;
 
             case SIM_OP_DECRYPT: {
@@ -666,6 +672,18 @@ void uvm_push_end(uvm_push_t *push)
         sim_staged = true;
     else
         sim_launch_locked(false);
+
+    /* The fault: held work that starts anyway. The simulator runs it to its
+       end before the test goes on, so that it finishes on what was in place
+       when it was queued. That is the case the scenarios with this fault
+       check for. Without the wait they depend on whether the GPU thread or
+       the test's next step comes first, and a late GPU thread can turn the
+       fault into a good round. Held work has no semaphore acquire, so it
+       never waits for the caller. */
+    if (hold && sim_fault == SIM_EARLY_LAUNCH) {
+        while (!sim_work_done && !sim_shutdown)
+            pthread_cond_wait(&sim_wake, &sim_lock);
+    }
     pthread_mutex_unlock(&sim_lock);
 }
 

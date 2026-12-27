@@ -40,7 +40,12 @@ typedef struct
     NvU32 payloadBufferSize;
 } Spdm;
 
-static Spdm driver_spdm = { NV_SPDM_SYSMEM_SURFACE_SIZE_DEFAULT };
+/*
+ * The size the driver gives that buffer on Hopper and Blackwell, 0x1200, by
+ * the name releases 580, 595 and 620 all have. (620 makes the name larger
+ * only where NVRM or GENERATE_CORIM is set, which is not the case here.)
+ */
+static Spdm driver_spdm = { NV_SPDM_SYSMEM_SURFACE_SIZE_IN_BYTES };
 
 /*
  * The driver's functions find their SPDM object in libspdm's slot for

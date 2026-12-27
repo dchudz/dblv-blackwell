@@ -26,6 +26,9 @@ for tag in 580.126.09 595.112.07 620.85.02; do
 done
 
 step "0.2 building the Sentry, libspdm and DMTF's emulator"
+# First against the two older driver releases, where the comparison with NVIDIA's framing functions must build too.
+DRIVER_DIR= DRIVER_VERSION=580.126.09 "$top/sentry/build.sh"
+DRIVER_DIR= DRIVER_VERSION=595.112.07 "$top/sentry/build.sh"
 "$top/sentry/build.sh"
 
 step "1.2 the Sentry against DMTF's emulator, NVIDIA's framing and the mock GPU"

@@ -125,13 +125,9 @@ else
 fi
 
 # NVIDIA's own framing functions, cut out of the driver source and compiled unchanged.
-# Files fetched for a release are kept, in a folder named for it. A checkout can be of
-# any release, so its files get a folder of their own, written afresh each time.
 tag="${DRIVER_VERSION:-620.85.02}"
-driver="$build/driver-framing-fetched-$tag"
+driver="$build/driver-framing-$tag"
 if [ -n "${DRIVER_DIR:-}" ]; then
-    driver="$build/driver-framing-checkout"
-    rm -f "$driver/driver_framing.inc" "$driver/rmspdmtransport.h"
     python3 "$here/check_framing/extract_driver_framing.py" "$driver" --driver-dir "$DRIVER_DIR" || true
 elif [ ! -f "$driver/driver_framing.inc" ]; then
     python3 "$here/check_framing/extract_driver_framing.py" "$driver" --tag "$tag" || true

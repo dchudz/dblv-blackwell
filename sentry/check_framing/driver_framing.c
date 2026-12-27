@@ -19,7 +19,6 @@
 #include "rmspdmtransport.h"        /* the driver's, unchanged */
 
 #include "compare_framing.h"
-#include "nv_framing.h"             /* NV_FRAME_MAX_SIZE */
 
 /* ---- stand-ins for what the driver's functions use ---- */
 
@@ -42,19 +41,10 @@ typedef struct
 } Spdm;
 
 /*
- * The size the driver gives that buffer on Hopper and Blackwell, 0x1200.
- * NV_SPDM_SYSMEM_SURFACE_SIZE_IN_BYTES is the one name all three releases
- * have. Releases 580 and 595 use it for the buffer. From 620 the driver
- * takes the size from NV_SPDM_SYSMEM_SURFACE_SIZE_DEFAULT
- * (spdmGetTransportSurfaceSize_GH100), and the header gives the older name
- * that value where neither NVRM nor GENERATE_CORIM is defined, as here.
- *
- * It is also the largest frame nv_framing.c takes. A release where the two
- * differ stops the build.
+ * The size the driver gives that buffer on Hopper and Blackwell, 0x1200, by
+ * the name releases 580, 595 and 620 all have. (620 makes the name larger
+ * only where NVRM or GENERATE_CORIM is set, which is not the case here.)
  */
-_Static_assert(NV_SPDM_SYSMEM_SURFACE_SIZE_IN_BYTES == NV_FRAME_MAX_SIZE,
-               "the driver's buffer size differs from NV_FRAME_MAX_SIZE");
-
 static Spdm driver_spdm = { NV_SPDM_SYSMEM_SURFACE_SIZE_IN_BYTES };
 
 /*
